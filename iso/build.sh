@@ -62,9 +62,6 @@ set -e
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 apt-get update
 APT="apt-get install -y --no-install-recommends"
-# 최신 장치를 지원하도록 커널과 펌웨어는 backports 에서
-$APT -t bookworm-backports linux-image-amd64 firmware-realtek firmware-misc-nonfree firmware-amd-graphics firmware-linux-free || \
-  $APT linux-image-amd64 firmware-realtek firmware-misc-nonfree firmware-amd-graphics
 $APT live-boot systemd-sysv udev initramfs-tools dbus dbus-bin dbus-x11 kmod procps iproute2 iputils-ping \
   systemd-resolved util-linux mount ca-certificates kbd keyboard-configuration xkb-data \
   mdadm lvm2 btrfs-progs e2fsprogs xfsprogs ntfs-3g exfatprogs dosfstools cifs-utils smbclient smartmontools \
@@ -72,6 +69,10 @@ $APT live-boot systemd-sysv udev initramfs-tools dbus dbus-bin dbus-x11 kmod pro
   xserver-xorg-core xserver-xorg-legacy xserver-xorg-input-libinput xserver-xorg-video-all \
   xinit openbox x11-xserver-utils x11-xkb-utils \
   libpam-systemd chromium fonts-nanum ibus ibus-hangul ibus-gtk3
+# 최신 장치를 지원하도록 커널은 backports 에서 받는다. 시스템 구성요소와 버전이 맞지 않으면(apt 가 거부하면)
+# 기본 저장소의 커널로 대신한다. 다른 프로그램을 모두 깐 뒤에 해야 서로 충돌하지 않는다.
+$APT -t bookworm-backports linux-image-amd64 firmware-realtek firmware-misc-nonfree firmware-amd-graphics firmware-linux-free || \
+  $APT linux-image-amd64 firmware-realtek firmware-misc-nonfree firmware-amd-graphics
 # 화면 전용 계정 (파일 접근은 서버가 root 로 대신 한다)
 id kiosk >/dev/null 2>&1 || useradd -m -s /bin/bash -G video,input,audio,render kiosk
 # 서비스
