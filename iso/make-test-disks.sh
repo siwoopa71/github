@@ -14,7 +14,7 @@ done
 cleanup() { umount "$OUT/.mnt" 2>/dev/null || true; vgchange -an vg1000 >/dev/null 2>&1 || true
             mdadm --stop /dev/md100 >/dev/null 2>&1 || true; for l in "${LOOPS[@]}"; do losetup -d "$l" 2>/dev/null || true; done; }
 trap cleanup EXIT
-mdadm --create /dev/md100 --level=5 --raid-devices=3 --metadata=1.2 --name=DiskStation:2 --run --force "${LOOPS[@]}"
+mdadm --create /dev/md100 --level=5 --raid-devices=3 --metadata=1.2 --homehost=DiskStation --name=2 --run --force "${LOOPS[@]}"
 pvcreate -ff -y /dev/md100
 vgcreate vg1000 /dev/md100
 lvcreate -y -l 100%FREE -n lv vg1000
