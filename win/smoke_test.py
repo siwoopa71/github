@@ -14,6 +14,9 @@ import time
 import urllib.parse
 import urllib.request
 
+for _s in (sys.stdout, sys.stderr):
+    _s.reconfigure(encoding="utf-8", errors="replace")   # 윈도우 콘솔의 기본 글자표로는 한글이 안 나옴
+
 ap = argparse.ArgumentParser()
 ap.add_argument("--url", required=True)
 ap.add_argument("--src-id")
