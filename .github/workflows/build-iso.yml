@@ -1,0 +1,29 @@
+# GitHub 에 올리면 ISO 를 자동으로 만들어 줍니다.
+# 사용법: 저장소의 Actions 탭 → "ISO 만들기" → Run workflow → 끝나면 Artifacts 에서 내려받기
+name: ISO 만들기
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: 도구 설치
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools dosfstools debian-archive-keyring
+      - name: ISO 만들기
+        run: sudo ./iso/build.sh "$PWD/synology-explorer.iso"
+      - name: 확인 값 만들기
+        run: sha256sum synology-explorer.iso | tee synology-explorer.iso.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synology-explorer-iso
+          path: |
+            synology-explorer.iso
+            synology-explorer.iso.sha256
+          retention-days: 14
+          compression-level: 0

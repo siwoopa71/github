@@ -1,0 +1,23 @@
+[Unit]
+Description=전체 화면 탐색기
+After=nasx-server.service systemd-user-sessions.service dbus.service
+Wants=nasx-server.service
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+
+[Service]
+User=kiosk
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+ExecStart=/usr/bin/xinit /opt/nasx/kiosk-session.sh -- /usr/bin/X :0 vt1 -nolisten tcp -noreset
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target

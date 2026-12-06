@@ -1,0 +1,4 @@
+__pycache__/
+*.iso
+dist/
+build-win/

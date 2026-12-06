@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시놀로지 디스크 탐색기</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <button class="brand" id="brand" aria-label="처음 화면으로">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">디스크 꺼내기</span>
+    </button>
+    <ol class="trail" id="trail" aria-label="진행 단계"></ol>
+    <div class="top-right">
+      <span class="chip chip-lock" title="연결한 원본 디스크는 읽기 전용이라 바뀌거나 지워지지 않아요"><i class="ic" data-ic="lock"></i>원본은 읽기 전용</span>
+      <button class="btn btn-ghost btn-sm" id="btn-power">끄기</button>
+    </div>
+  </div>
+</header>
+
+<main id="app" class="wrap"></main>
+
+<div id="tray-root"></div>
+<div id="modal-root"></div>
+<div id="toast-root" aria-live="polite"></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

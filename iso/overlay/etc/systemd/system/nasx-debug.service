@@ -1,0 +1,10 @@
+[Unit]
+Description=개발용 시리얼 콘솔 (부팅 옵션에 nasx.debug 가 있을 때만)
+ConditionKernelCommandLine=nasx.debug
+
+[Service]
+ExecStart=/sbin/agetty --autologin root --noclear ttyS0 115200 linux
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=시놀로지 디스크 탐색기 서버
+After=local-fs.target systemd-udevd.service
+Wants=systemd-udevd.service
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/nasx/server.py --port 8080
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
