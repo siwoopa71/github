@@ -1286,8 +1286,10 @@ def sanitize_name(name):
     return n or "_"
 
 
-RETRYABLE_ERRNO = {errno.EIO, errno.ETIMEDOUT, errno.ENODEV, errno.ENXIO, errno.EREMOTEIO,
-                   errno.EAGAIN, errno.EBUSY, errno.ESTALE, errno.ECONNRESET, errno.EHOSTDOWN}
+# 윈도우에는 없는 오류 번호가 있어서, 있는 것만 모은다
+RETRYABLE_ERRNO = {getattr(errno, n) for n in ("EIO", "ETIMEDOUT", "ENODEV", "ENXIO", "EREMOTEIO", "EAGAIN", "EBUSY",
+                                              "ESTALE", "ECONNRESET", "EHOSTDOWN") if hasattr(errno, n)}
+ECANCELED = getattr(errno, "ECANCELED", 125)
 
 
 def _pread(fd, n, pos):
@@ -1507,7 +1509,7 @@ class Job:
                         self.damaged.append({"path": rel, "saved_as": os.path.relpath(final, self.dest_dir), "bytes": bad})
                     self.done_files += 1
                 except OSError as e:
-                    if e.errno == errno.ECANCELED:
+                    if e.errno == ECANCELED:
                         break
                     self._fail(src, rel, size, mtime, e)
                     self.done_files += 1
@@ -1548,7 +1550,7 @@ class Job:
                 pos = 0
                 while pos < fsize or fsize == 0 and pos == 0:
                     if self.cancel:
-                        raise OSError(errno.ECANCELED, "취소됨")
+                        raise OSError(ECANCELED, "취소됨")
                     buf, bad = read_chunk(fd, pos, self.CHUNK, fsize, salvage)
                     if not buf:
                         break
