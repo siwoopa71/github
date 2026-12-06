@@ -6,7 +6,7 @@ cd /d "%~dp0\.."
 python -m pip install --upgrade pyinstaller || goto :fail
 python -m PyInstaller --noconfirm --onefile --console --name DiskExplorer ^
   --add-data "app\static;static" --exclude-module tkinter ^
-  --distpath dist --workpath build-win --specpath build-win app\server.py || goto :fail
+  --distpath dist --workpath build-win app\server.py || goto :fail
 echo.
 echo 완료: dist\DiskExplorer.exe
 exit /b 0

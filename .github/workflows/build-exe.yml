@@ -20,7 +20,7 @@ jobs:
         run: >
           python -m PyInstaller --noconfirm --onefile --console --name DiskExplorer
           --add-data "app\static;static" --exclude-module tkinter
-          --distpath dist --workpath build-win --specpath build-win app\server.py
+          --distpath dist --workpath build-win app\server.py
 
       - name: 실제로 실행해서 시험하기 (드라이브 찾기, 폴더 읽기, 복사, 내용 비교)
         shell: pwsh
