@@ -55,6 +55,10 @@ echo "# 자동으로 연결하는 디스크 없음" > "$ROOT/etc/fstab"
 cp -a "$HERE/overlay/etc/initramfs-tools" "$ROOT/etc/"
 mkdir -p "$ROOT/etc/mdadm"; cp "$HERE/overlay/etc/mdadm/mdadm.conf" "$ROOT/etc/mdadm/"
 mkdir -p "$ROOT/etc/udev/rules.d"; cp -a "$HERE/overlay/etc/udev/rules.d/." "$ROOT/etc/udev/rules.d/"
+# 서비스 파일도 먼저 넣어 두어야 아래 설치 단계에서 켤 수 있다
+mkdir -p "$ROOT/etc/systemd/system" "$ROOT/etc/systemd/network" "$ROOT/opt/nasx"
+cp "$HERE"/overlay/etc/systemd/system/*.service "$ROOT/etc/systemd/system/"
+cp "$HERE"/overlay/etc/systemd/network/* "$ROOT/etc/systemd/network/"
 
 # ------------------------------------------------------------------ 2. 패키지
 log "프로그램 설치 중"
