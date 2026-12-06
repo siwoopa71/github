@@ -38,6 +38,7 @@ fi
 mount --bind /dev "$ROOT/dev"; mount -t devpts devpts "$ROOT/dev/pts"
 mount -t proc proc "$ROOT/proc"; mount -t sysfs sysfs "$ROOT/sys"; mount -t tmpfs tmpfs "$ROOT/run"
 cp /etc/resolv.conf "$ROOT/etc/resolv.conf" 2>/dev/null || true
+cp /etc/resolv.conf "$ROOT/tmp/resolv.host" 2>/dev/null || true   # systemd-resolved 를 깔면 원래 파일이 바뀌므로 따로 보관
 
 cat > "$ROOT/etc/apt/sources.list" <<EOF
 deb $MIRROR $SUITE main non-free-firmware
@@ -69,6 +70,8 @@ $APT live-boot systemd-sysv udev initramfs-tools dbus dbus-bin dbus-x11 kmod pro
   xserver-xorg-core xserver-xorg-legacy xserver-xorg-input-libinput xserver-xorg-video-all \
   xinit openbox x11-xserver-utils x11-xkb-utils \
   libpam-systemd chromium fonts-nanum ibus ibus-hangul ibus-gtk3
+# systemd-resolved 설치가 인터넷 주소 설정을 바꿔 놓으므로, 내려받기를 계속하려면 원래대로 되돌린다
+[ -f /tmp/resolv.host ] && { rm -f /etc/resolv.conf; cp /tmp/resolv.host /etc/resolv.conf; }
 # 최신 장치를 지원하도록 커널은 backports 에서 받는다. 시스템 구성요소와 버전이 맞지 않으면(apt 가 거부하면)
 # 기본 저장소의 커널로 대신한다. 다른 프로그램을 모두 깐 뒤에 해야 서로 충돌하지 않는다.
 $APT -t bookworm-backports linux-image-amd64 firmware-realtek firmware-misc-nonfree firmware-amd-graphics firmware-linux-free || \
@@ -92,7 +95,7 @@ rm -rf /var/lib/apt/lists/* /usr/share/doc /usr/share/man /usr/share/info /usr/s
 update-initramfs -u -k all
 EOS
 chroot "$ROOT" bash /tmp/setup.sh
-rm -f "$ROOT/tmp/setup.sh"
+rm -f "$ROOT/tmp/setup.sh" "$ROOT/tmp/resolv.host"
 
 # ------------------------------------------------------------------ 3. 앱과 설정 넣기
 log "탐색기 프로그램 넣는 중"
