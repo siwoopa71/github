@@ -121,10 +121,26 @@ def lsblk_tree():
     if ONLY_LOOP:
         tree = [n for n in tree if n.get("type") == "loop"]
     for n, _ in walk_tree(tree):
+        # udev 규칙을 비워 둔 상태에서는 새로 열린 묶음(md)/LVM 장치의 파일 방식을 lsblk 가 모를 수 있어, 직접 읽어 본다
+        if not n.get("fstype") and not n.get("children") and n.get("type") != "rom":
+            fill_fs_from_probe(n)
         for k in ("label", "model", "serial"):
             if n.get(k):
                 n[k] = unescape_hex(n[k])
     return tree
+
+
+def fill_fs_from_probe(n):
+    """blkid 저수준 검사(-p)로 파일 방식/이름을 직접 읽는다. 읽기만 한다."""
+    code, out = run(["blkid", "-p", "-o", "export", n["path"]], timeout=20)
+    if code != 0:
+        return
+    info = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    if info.get("TYPE"):
+        n["fstype"] = info["TYPE"]
+        for src, dst in (("LABEL", "label"), ("UUID", "uuid")):
+            if info.get(src) and not n.get(dst):
+                n[dst] = info[src]
 
 
 def unescape_hex(text):
@@ -405,7 +421,8 @@ def scan_inner(force=False):
         cmd = ["mdadm", "--assemble", "--scan", "--readonly", "--run"]
         if force:
             cmd.append("--force")   # 사용자가 직접 허용한 경우에만(RAID 관리 정보를 갱신할 수 있음)
-        code, out = run(cmd, timeout=180)
+        # MDADM_NO_UDEV: udev 가 장치 이름표를 만들어 주기를 기다리지 않는다(이 환경은 udev 규칙을 비워 둠)
+        code, out = run(cmd, timeout=180, env=dict(os.environ, MDADM_NO_UDEV="1"))
         scan_log("mdadm%s: %s" % (" (강제)" if force else "", out[-500:]))
         notes = []
         for a in inactive_arrays():

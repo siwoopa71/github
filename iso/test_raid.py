@@ -144,7 +144,7 @@ def run_case(title, use, degraded):
         check(md_state.split()[0] in ("readonly", "read-auto"), "RAID 묶음이 읽기 전용 상태: %s" % md_state)
         ro = [sh("blockdev --getro %s" % d)[1] for d in loops]
         check(all(x == "1" for x in ro), "디스크(loop) 장치 수준 쓰기 금지: %s" % ro)
-        _, mdev = sh("ls /dev/md* 2>/dev/null | head -1")
+        _, mdev = sh("ls -d /dev/md[0-9]* 2>/dev/null | head -1")
         check(sh("blockdev --getro %s" % mdev)[1] == "1", "묶음 장치(%s) 쓰기 금지" % mdev)
         _, dm = sh("blockdev --getro /dev/mapper/vg1000-lv")
         check(dm == "1", "LVM 볼륨 장치 쓰기 금지")

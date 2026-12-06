@@ -15,6 +15,8 @@ cleanup() { umount "$OUT/.mnt" 2>/dev/null || true; vgchange -an vg1000 >/dev/nu
             mdadm --stop /dev/md100 >/dev/null 2>&1 || true; for l in "${LOOPS[@]}"; do losetup -d "$l" 2>/dev/null || true; done; }
 trap cleanup EXIT
 mdadm --create /dev/md100 --level=5 --raid-devices=3 --metadata=1.2 --homehost=DiskStation --name=2 --run --force "${LOOPS[@]}"
+# 처음 동기화가 끝나야 깨끗한 상태로 멈춘다(끝나기 전에 멈추면 "깨끗하지 않은" 묶음이 되어 디스크가 빠졌을 때 시작하지 못한다)
+mdadm --wait /dev/md100 || true
 pvcreate -ff -y /dev/md100
 vgcreate vg1000 /dev/md100
 lvcreate -y -l 100%FREE -n lv vg1000
