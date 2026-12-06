@@ -530,7 +530,7 @@ function renderSide() {
     h("div", { class: "n" }, d.name), h("div", { class: "m" }, `${fsName(d.fs)} · ${fmtSize(d.size)}`),
     h("div", { class: "sbtns" },
       h("button", { class: "btn btn-sm", onclick: (e) => connectUsb(d, e.currentTarget, false) }, "복사용으로 연결"),
-      h("button", { class: "btn btn-sm btn-ghost", title: "읽기 전용으로 열어 자료를 꺼내요", onclick: (e) => connectUsb(d, e.currentTarget, true) }, "꺼낼 곳으로")))));
+      h("button", { class: "btn btn-sm btn-ghost", title: "읽기 전용으로 열어 자료를 꺼내요", onclick: (e) => connectUsb(d, e.currentTarget, true) }, "꺼낼 곳으로 열기")))));
   if (!dest.length && !S.devices.length) out.push(h("p", { class: "small muted", style: "padding:0 14px" }, "USB 외장 디스크를 꽂으면 여기에 나타나요"));
   out.push(h("button", { class: "btn btn-sm sidebtn", onclick: smbDialog }, "네트워크 공유 폴더 연결"));
   out.push(h("div", { class: "sidefoot" },

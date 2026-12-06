@@ -1791,7 +1791,9 @@ def do_health():
                     item["supported"] = True
                     item["model"] = j.get("model_name") or item["model"]
                 else:
-                    item["reasons"] = ["건강 정보를 읽지 못했어요. (USB 케이스가 정보를 막는 경우가 있어요)"]
+                    virtual = disk["path"].startswith("/dev/vd") or re.search(r"qemu|vbox|vmware|virtual|msft", item["model"], re.I)
+                    item["reasons"] = (["가상 디스크라서 건강 정보가 없어요."] if virtual else
+                                       ["이 장치는 건강 정보를 알려 주지 않아요. USB 케이스나 RAID 카드를 거치면 읽지 못하는 경우가 있어요."])
                 disks.append(item)
     except Exception as e:
         scan_log("건강 검사 오류: %s" % e)
