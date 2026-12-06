@@ -21,6 +21,9 @@ jobs:
           sudo udevadm control --reload
           sudo mkdir -p /etc/mdadm && sudo cp iso/overlay/etc/mdadm/mdadm.conf /etc/mdadm/mdadm.conf
           ls -l /etc/udev/rules.d/
+          # udev 규칙을 비웠으므로 LVM 이 udev 를 기다리지 않게 한다(부팅 ISO 의 서버도 같은 설정을 쓴다)
+          sudo mkdir -p /etc/lvm
+          printf 'activation {\n  udev_sync = 0\n  udev_rules = 0\n  verify_udev_operations = 0\n}\n' | sudo tee /etc/lvm/lvmlocal.conf
 
       - name: 가상 시놀로지 디스크 만들기 (RAID5 + LVM + btrfs)
         run: sudo ./iso/make-test-disks.sh "$PWD/testdisks"
