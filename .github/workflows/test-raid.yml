@@ -1,0 +1,29 @@
+name: RAID 시험
+
+on:
+  workflow_dispatch:
+
+jobs:
+  raid:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 도구 설치
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y mdadm lvm2 btrfs-progs
+
+      - name: 부팅 ISO 와 같은 조건 만들기 (RAID/LVM 자동 시작 끄기)
+        run: |
+          sudo cp -a iso/overlay/etc/udev/rules.d/. /etc/udev/rules.d/
+          sudo udevadm control --reload
+          sudo mkdir -p /etc/mdadm && sudo cp iso/overlay/etc/mdadm/mdadm.conf /etc/mdadm/mdadm.conf
+          ls -l /etc/udev/rules.d/
+
+      - name: 가상 시놀로지 디스크 만들기 (RAID5 + LVM + btrfs)
+        run: sudo ./iso/make-test-disks.sh "$PWD/testdisks"
+
+      - name: 디스크 열기 시험
+        run: sudo python3 iso/test_raid.py --disks "$PWD/testdisks"

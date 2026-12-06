@@ -118,6 +118,8 @@ def lsblk_tree():
     if code != 0:
         raise RuntimeError("lsblk 실패: %s" % out)
     tree = json.loads(out).get("blockdevices", [])
+    if ONLY_LOOP:
+        tree = [n for n in tree if n.get("type") == "loop"]
     for n, _ in walk_tree(tree):
         for k in ("label", "model", "serial"):
             if n.get(k):
@@ -151,7 +153,10 @@ SYS_PARTTYPES = {"c12a7328-f81f-11d2-ba4b-00a0c93ec93b",   # EFI 시스템
                  "e3c9e316-0b5c-4db8-817d-f92df00215ae",   # MS 예약
                  "21686148-6449-6e6f-744e-656564454649"}   # BIOS 부팅
 SYS_LABELS = {"system reserved", "recovery", "winre", "efi", "esp", "복구", "시스템 예약"}
-ALLOW_LOOP = False   # 시험용: 가상 디스크(loop)도 디스크로 취급
+# 시험용(NASX_ONLY_LOOP=1): 가상 디스크(loop)만 디스크로 취급하고 진짜 디스크는 건드리지 않는다.
+# GitHub 서버 같은 작업용 컴퓨터에서 RAID 시험을 돌릴 때 컴퓨터 자신의 디스크를 보호하기 위한 장치.
+ONLY_LOOP = os.environ.get("NASX_ONLY_LOOP") == "1"
+ALLOW_LOOP = ONLY_LOOP
 
 
 def truthy(v):
