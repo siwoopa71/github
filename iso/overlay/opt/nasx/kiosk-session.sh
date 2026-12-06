@@ -18,7 +18,7 @@ exec dbus-run-session -- sh -c '
   done
   while true; do
     chromium --kiosk --no-first-run --no-default-browser-check --disable-infobars \
-      --noerrdialogs --disable-translate --disable-session-crashed-bubble \
+      --noerrdialogs --disable-translate --disable-features=Translate,TranslateUI,TranslateSubFrames --disable-session-crashed-bubble \
       --password-store=basic --disable-gpu --lang=ko \
       --user-data-dir=/tmp/kiosk-profile --overscroll-history-navigation=0 \
       --disable-pinch --check-for-update-interval=31536000 \
