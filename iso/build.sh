@@ -2,7 +2,7 @@
 # 시놀로지 디스크 탐색기 부팅용 ISO 만들기
 #
 # 실행 환경: Debian / Ubuntu (root 권한, 인터넷 연결)
-# 필요한 것: debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools dosfstools debian-archive-keyring
+# 필요한 것: debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools dosfstools debian-archive-keyring curl unzip
 #
 # 사용법:  sudo ./build.sh [출력경로.iso]
 # 결과   :  synology-explorer.iso  (USB에 굽기: Rufus 'DD 이미지 모드' / balenaEtcher / dd)
@@ -44,7 +44,6 @@ cat > "$ROOT/etc/apt/sources.list" <<EOF
 deb $MIRROR $SUITE main non-free-firmware
 deb $MIRROR $SUITE-updates main non-free-firmware
 deb http://deb.debian.org/debian-security $SUITE-security main non-free-firmware
-deb $MIRROR $SUITE-backports main non-free-firmware
 EOF
 echo "synology-explorer" > "$ROOT/etc/hostname"
 printf '127.0.0.1 localhost\n127.0.1.1 synology-explorer\n' > "$ROOT/etc/hosts"
@@ -59,6 +58,29 @@ mkdir -p "$ROOT/etc/udev/rules.d"; cp -a "$HERE/overlay/etc/udev/rules.d/." "$RO
 mkdir -p "$ROOT/etc/systemd/system" "$ROOT/etc/systemd/network" "$ROOT/opt/nasx"
 cp "$HERE"/overlay/etc/systemd/system/*.service "$ROOT/etc/systemd/system/"
 cp "$HERE"/overlay/etc/systemd/network/* "$ROOT/etc/systemd/network/"
+
+# ------------------------------------------------------------------ 시놀로지용 부품
+# 007revad/Synology_Recover_Data 에서 시놀로지 디스크가 열린 것과 같은 조합을 쓴다:
+#   Ubuntu 19.10 커널(5.3.0-18) + 시놀로지용 btrfs.ko + mdadm 3.4
+# 받은 파일은 지문(SHA-256)이 다르면 빌드를 멈춘다.
+KVER=5.3.0-18-generic
+UBUNTU=http://old-releases.ubuntu.com/ubuntu/pool/main/l
+DL="$WORK/downloads"; PARTS="$ROOT/tmp/parts"
+mkdir -p "$DL" "$PARTS"
+fetch() {   # 주소 지문
+  local f="$DL/${1##*/}"
+  [ -f "$f" ] || curl -fsSL --retry 3 -o "$f" "$1"
+  echo "$2  $f" | sha256sum -c - >/dev/null || { echo "지문이 다릅니다: $f"; rm -f "$f"; exit 1; }
+  cp "$f" "$PARTS/"
+}
+log "시놀로지용 커널·드라이버 내려받는 중"
+fetch "$UBUNTU/linux-signed/linux-image-${KVER}_5.3.0-18.19+1_amd64.deb" d3ce09d8ab9d31b40a9f54d6b19330a821b0ab907a0e37d84d150a1e94f94908
+fetch "$UBUNTU/linux/linux-modules-${KVER}_5.3.0-18.19_amd64.deb"        418e7e6f3c319bb60b0b9796e4cbbe5275956daa5934e43a64437bb7b3183c11
+fetch "$UBUNTU/linux/linux-modules-extra-${KVER}_5.3.0-18.19_amd64.deb"  76d1014fb64d56237d7886e01b2c3d761469eacb51d0b2e6b8f56a168d6006f0
+fetch https://mirrors.edge.kernel.org/pub/linux/utils/raid/mdadm/mdadm-3.4.tar.gz b42840691ca76880c9d6a5cde30895db1343ac0acac0ccd1eb2ed782323ba87e
+fetch https://github.com/007revad/Synology_Recover_Data/releases/download/v2.0.23/Synology_Recover_Data_script_v2.0.23.zip e9b4a3ff48220f8d03b3c38ae5f4581f247a527438f6ded7358b548209f9b84f
+unzip -o -q "$PARTS/Synology_Recover_Data_script_v2.0.23.zip" btrfs.ko -d "$PARTS"
+echo "bca720c0c5868a860e942e21fb8ef7d81b127c3f36821976044d1c94f5329a35  $PARTS/btrfs.ko" | sha256sum -c -
 
 # ------------------------------------------------------------------ 2. 패키지
 log "프로그램 설치 중"
@@ -76,10 +98,26 @@ $APT live-boot systemd-sysv udev initramfs-tools dbus dbus-bin dbus-x11 kmod pro
   libpam-systemd chromium fonts-nanum ibus ibus-hangul ibus-gtk3
 # systemd-resolved 설치가 인터넷 주소 설정을 바꿔 놓으므로, 내려받기를 계속하려면 원래대로 되돌린다
 [ -f /tmp/resolv.host ] && { rm -f /etc/resolv.conf; cp /tmp/resolv.host /etc/resolv.conf; }
-# 최신 장치를 지원하도록 커널은 backports 에서 받는다. 시스템 구성요소와 버전이 맞지 않으면(apt 가 거부하면)
-# 기본 저장소의 커널로 대신한다. 다른 프로그램을 모두 깐 뒤에 해야 서로 충돌하지 않는다.
-$APT -t bookworm-backports linux-image-amd64 firmware-realtek firmware-misc-nonfree firmware-amd-graphics firmware-linux-free || \
-  $APT linux-image-amd64 firmware-realtek firmware-misc-nonfree firmware-amd-graphics
+# 커널: Ubuntu 19.10 의 5.3.0-18 (Debian 커널은 넣지 않는다)
+KVER=5.3.0-18-generic
+$APT firmware-realtek firmware-misc-nonfree firmware-amd-graphics firmware-linux-free
+$APT /tmp/parts/linux-modules-${KVER}_*.deb /tmp/parts/linux-image-${KVER}_*.deb
+# modules-extra 는 Debian 에 없는 패키지를 요구해서 파일만 꺼내 넣는다
+dpkg-deb -x /tmp/parts/linux-modules-extra-${KVER}_*.deb /tmp/extra
+cp -a /tmp/extra/lib/modules/. /lib/modules/
+# 시놀로지용 btrfs 모듈이 기본 모듈보다 먼저 쓰이게 넣는다
+install -D -m 644 /tmp/parts/btrfs.ko /lib/modules/$KVER/updates/btrfs.ko
+depmod $KVER
+modinfo -F vermagic /lib/modules/$KVER/updates/btrfs.ko | grep "^$KVER "
+modinfo -k $KVER -n btrfs | grep /updates/
+# mdadm 3.4 (시놀로지와 같은 세대). /usr/local/sbin 이 먼저 잡혀 Debian 의 mdadm 대신 쓰인다
+$APT gcc make libc6-dev
+tar -xzf /tmp/parts/mdadm-3.4.tar.gz -C /tmp
+make -C /tmp/mdadm-3.4 mdadm CWFLAGS= LDFLAGS=-static CXFLAGS="-O2 -fcommon -D_GNU_SOURCE -include sys/sysmacros.h"
+install -m 755 /tmp/mdadm-3.4/mdadm /usr/local/sbin/mdadm
+/usr/local/sbin/mdadm --version 2>&1 | grep "v3.4"
+apt-get purge -y gcc make libc6-dev
+apt-get autoremove -y --purge
 # 화면 전용 계정 (파일 접근은 서버가 root 로 대신 한다)
 id kiosk >/dev/null 2>&1 || useradd -m -s /bin/bash -G video,input,audio,render kiosk
 # 서비스

@@ -286,10 +286,38 @@ def prepare_config():
                 "activation {\n  udev_sync = 0\n  udev_rules = 0\n  verify_udev_operations = 0\n}\n")
 
 
+def kernel_messages(dev):
+    """연결에 실패한 까닭은 커널 기록에만 남는다. 방금 연결 시도와 관련된 줄을 고른다."""
+    code, out = run(["dmesg"], timeout=20)
+    if code != 0:
+        return []
+    names = {os.path.basename(dev), os.path.basename(os.path.realpath(dev))}
+    keys = ("btrfs", "ext4-fs", "xfs", "i/o error", "corrupt")
+    lines = [l for l in out.splitlines()
+             if any(k in l.lower() for k in keys) or any(re.search(r"\b%s\b" % re.escape(n), l) for n in names)]
+    return lines[-15:]
+
+
+def log_environment():
+    """실패했을 때 원인을 가릴 수 있도록 커널·모듈·묶음·볼륨 상태를 기록에 남긴다."""
+    for cmd in (["uname", "-r"], ["modinfo", "-n", "btrfs"], ["mdadm", "--version"], ["cat", "/proc/mdstat"],
+                ["lvs", "-o", "vg_name,lv_name,lv_size,lv_attr"]):
+        code, out = run(cmd, timeout=30)
+        scan_log("$ %s\n%s" % (" ".join(cmd), out[-1500:]))
+
+
+def kernel_version():
+    m = re.match(r"(\d+)\.(\d+)", os.uname().release)
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+
 def mount_ro(dev, fstype, target):
     """읽기 전용으로 연결. (성공 여부, 사용한 옵션 또는 오류 메시지)"""
     os.makedirs(target, exist_ok=True)
-    if fstype == "btrfs":
+    if fstype == "btrfs" and kernel_version() < (5, 9):
+        # 'rescue=' 는 커널 5.9 부터 있다. 부팅 USB(커널 5.3)에서는 예전 이름을 쓴다
+        trials = [("btrfs", "ro,nologreplay"), ("btrfs", "ro,nologreplay,usebackuproot")]
+    elif fstype == "btrfs":
         trials = [("btrfs", "ro,rescue=nologreplay"), ("btrfs", "ro,rescue=nologreplay,usebackuproot"),
                   ("btrfs", "ro,rescue=all")]
     elif fstype in ("ext4", "ext3", "ext2"):
@@ -455,6 +483,7 @@ def scan_inner(force=False):
 
     # 연결
     set_step("mount", "run")
+    log_environment()
     tree = lsblk_tree()
     # 안전장치: 내장 디스크는 종류와 상관없이 장치 수준에서 쓰기 금지
     set_readonly([d["path"] for d in tree if d.get("type") == "disk" and not is_boot_disk(d) and not is_external(d)])
@@ -488,6 +517,8 @@ def register_source(n, anc, origin, counters):
             "origin": origin, "model": model, "hint": "", "encrypted": [], "raid": []}
     if not ok:
         scan_log("연결 실패 %s: %s" % (n["path"], how))
+        kernel = kernel_messages(n["path"])
+        scan_log("커널 기록 %s:\n%s" % (n["path"], "\n".join(kernel) or "(관련 줄 없음)"))
         base.update(role="broken", name=label or "열 수 없는 저장 공간", mount=None,
                     total=int(n.get("size") or 0), used=0, free=0,
                     warnings=["연결하지 못했습니다: %s" % friendly_mount_error(n["fstype"], how)])
