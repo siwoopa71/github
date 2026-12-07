@@ -129,7 +129,7 @@ python3 app/server.py --dev /tmp/dev --port 8099
 1. 부팅 중 RAID·LVM 자동 조립 끔 (udev 규칙 제거, 초기 부팅 이미지의 자동 시작 끔, `AUTO -all`, `raid=noautodetect`).
 2. 스왑·자동 연결 금지 (`noswap`, `systemd.gpt_auto=0`, 비어 있는 fstab).
 3. 내장 디스크는 종류와 상관없이 **장치 수준에서 쓰기 금지**(`blockdev --setro`) 후 연결.
-4. RAID는 `--readonly`로 조립, LVM은 `metadata_read_only = 1`.
+4. RAID는 `--readonly`로 조립, LVM은 `metadata_read_only = 1`(부팅 USB의 구형 LVM은 이 설정으로는 볼륨을 열지 못해 빼고, 장치 쓰기 금지로 막음).
 5. 파일 시스템은 읽기 전용으로 연결 (btrfs `ro,rescue=nologreplay`, ext4 `ro,noload`, xfs `ro,norecovery`, NTFS `ro`).
 6. 서버는 원본 경로에 쓰는 기능이 없고, 쓰기는 복사 대상 안에서만 가능.
 7. 화면 프로그램은 일반 계정(`kiosk`)으로 실행, 서버는 `127.0.0.1`에서만 열림. 다른 웹사이트에서 온 요청과 이상한 주소 요청은 차단.

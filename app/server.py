@@ -279,11 +279,16 @@ def prepare_config():
     os.makedirs("/etc/mdadm", exist_ok=True)
     with open("/etc/mdadm/mdadm.conf", "w") as f:
         f.write("HOMEHOST <ignore>\nDEVICE partitions\nAUTO +all\n")
+    write_lvm_config(metadata_read_only=True)
+
+
+def write_lvm_config(metadata_read_only):
     os.makedirs("/etc/lvm", exist_ok=True)
     with open("/etc/lvm/lvmlocal.conf", "w") as f:
-        # 어떤 경우에도 LVM 정보를 디스크에 쓰지 않는다
-        f.write("global {\n  metadata_read_only = 1\n  use_lvmetad = 0\n}\n"
-                "activation {\n  udev_sync = 0\n  udev_rules = 0\n  verify_udev_operations = 0\n}\n")
+        # metadata_read_only: LVM 정보를 디스크에 쓰지 않는다
+        f.write("global {\n  metadata_read_only = %d\n  use_lvmetad = 0\n}\n"
+                "activation {\n  udev_sync = 0\n  udev_rules = 0\n  verify_udev_operations = 0\n}\n"
+                % int(metadata_read_only))
 
 
 def kernel_messages(dev):
@@ -472,6 +477,11 @@ def scan_inner(force=False):
     if any(n.get("fstype") == "LVM2_member" for n, _ in walk_tree(lsblk_tree())):
         run(["vgscan", "--mknodes"], timeout=60)
         code, out = run(["vgchange", "-ay", "--activationmode", "degraded"], timeout=120)
+        if code != 0 and "metadata_read_only" in out:
+            # 부팅 USB 의 LVM(2.03.02)은 이 설정이 있으면 볼륨을 열지도 못한다. 설정만 빼고 연다.
+            # 원본은 장치 수준(blockdev --setro)과 RAID(--readonly)에서 이미 쓰기가 막혀 있다.
+            write_lvm_config(metadata_read_only=False)
+            code, out = run(["vgchange", "-ay", "--activationmode", "degraded"], timeout=120)
         scan_log("vgchange: %s" % out[-500:])
         if code != 0:
             # 일부 구성원이 없는 경우: 읽을 수 있는 부분만 열어 본다(읽기 전용)
