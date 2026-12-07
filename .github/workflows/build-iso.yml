@@ -24,6 +24,7 @@ jobs:
           sudo mkdir -p /etc/lvm
           printf '%s\n' 'activation {' 'udev_sync = 0' 'udev_rules = 0' 'verify_udev_operations = 0' '}' | sudo tee /etc/lvm/lvmlocal.conf
           sudo ./iso/make-test-disks.sh "$PWD/testdisks"
+          sudo python3 iso/make_old_md.py testdisks/disk1.img testdisks/disk2.img testdisks/disk3.img
           mkdir -p synoroot/share && echo test > synoroot/share/file.txt
           truncate -s 300M syno.img && mkfs.btrfs -q --rootdir synoroot syno.img
           python3 iso/make_syno_like.py syno.img

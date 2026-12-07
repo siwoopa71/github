@@ -452,6 +452,9 @@ def scan_inner(force=False):
         # MDADM_NO_UDEV: udev 가 장치 이름표를 만들어 주기를 기다리지 않는다(이 환경은 udev 규칙을 비워 둠)
         code, out = run(cmd, timeout=180, env=dict(os.environ, MDADM_NO_UDEV="1"))
         scan_log("mdadm%s: %s" % (" (강제)" if force else "", out[-500:]))
+        if "failed" in out:   # 거부한 까닭은 커널 기록에 남는다
+            lines = [l for l in run(["dmesg"], timeout=20)[1].splitlines() if re.search(r"\bmd[:/_]|\bmd\d|raid", l)]
+            scan_log("커널 기록 (RAID):\n%s" % ("\n".join(lines[-12:]) or "(관련 줄 없음)"))
         notes = []
         for a in inactive_arrays():
             notes.append({"kind": "inactive_md", "dev": a["dev"],
