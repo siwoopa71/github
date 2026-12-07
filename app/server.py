@@ -327,7 +327,7 @@ def mount_ro(dev, fstype, target):
     elif fstype == "ntfs":
         trials = [("ntfs-3g", "ro"), ("ntfs3", "ro")]
     elif fstype == "exfat":
-        trials = [("exfat", "ro,iocharset=utf8")]
+        trials = [("exfat", "ro,iocharset=utf8"), ("exfat", "ro")]   # exfat-fuse 는 iocharset 을 모른다
     elif fstype == "vfat":
         trials = [("vfat", "ro,utf8,shortname=mixed"), ("vfat", "ro")]
     else:
@@ -727,6 +727,8 @@ def mount_dest_device(dev):
     else:
         cmd = ["mount", "-t", fs, "-o", "rw", dev, target]
     code, out = run(cmd, timeout=60)
+    if code != 0 and fs == "exfat":   # exfat-fuse(부팅 USB)는 iocharset 을 모른다
+        code, out = run(["mount", "-t", "exfat", "-o", "rw", dev, target], timeout=60)
     if code != 0:
         try:
             os.rmdir(target)

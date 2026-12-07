@@ -19,7 +19,7 @@ jobs:
         run: sudo ./iso/build.sh "$PWD/synology-explorer.iso"
       - name: 부팅 시험 (가상 컴퓨터에서 시놀로지식 디스크 열기)
         run: |
-          sudo apt-get install -y qemu-system-x86 mdadm lvm2 btrfs-progs python3-pexpect
+          sudo apt-get install -y qemu-system-x86 mdadm lvm2 btrfs-progs python3-pexpect exfatprogs ntfs-3g
           sudo cp -a iso/overlay/etc/udev/rules.d/. /etc/udev/rules.d/ && sudo udevadm control --reload
           sudo mkdir -p /etc/lvm
           printf '%s\n' 'activation {' 'udev_sync = 0' 'udev_rules = 0' 'verify_udev_operations = 0' '}' | sudo tee /etc/lvm/lvmlocal.conf
@@ -27,7 +27,9 @@ jobs:
           mkdir -p synoroot/share && echo test > synoroot/share/file.txt
           truncate -s 300M syno.img && mkfs.btrfs -q --rootdir synoroot syno.img
           python3 iso/make_syno_like.py syno.img
-          sudo python3 iso/boot_test.py synology-explorer.iso /var/tmp/nasx-build/iso/live/vmlinuz             /var/tmp/nasx-build/iso/live/initrd.img testdisks syno.img
+          truncate -s 64M exfat.img && mkfs.exfat exfat.img
+          truncate -s 128M usb.img && mkfs.ntfs -F -Q usb.img
+          sudo python3 iso/boot_test.py synology-explorer.iso /var/tmp/nasx-build/iso/live/vmlinuz             /var/tmp/nasx-build/iso/live/initrd.img testdisks syno.img exfat.img usb.img
       - name: 부팅 시험 기록 남기기
         if: always()
         uses: actions/upload-artifact@v4

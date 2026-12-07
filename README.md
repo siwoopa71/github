@@ -142,6 +142,7 @@ python3 app/server.py --dev /tmp/dev --port 8099
 
 | 부품 | 버전 | 받는 곳 |
 |---|---|---|
+| 바탕 | Debian 10 (지원 종료) | archive.debian.org |
 | 커널 | Ubuntu 19.10 의 5.3.0-18 | old-releases.ubuntu.com |
 | btrfs 모듈 | 시놀로지용 `btrfs.ko` (v2.0.23) | 007revad 배포 파일 |
 | RAID 도구 | mdadm 3.4 | kernel.org |
@@ -149,6 +150,7 @@ python3 app/server.py --dev /tmp/dev --port 8099
 - 화면과 사용법은 그대로입니다. 007revad 스크립트의 강제 조립(`mdadm -f`)은 쓰지 않고 읽기 전용으로 엽니다.
 - 커널이 오래돼 최신 PC의 일부 장치(그래픽·랜)는 인식하지 못할 수 있습니다. 화면이 안 나오면 "안전 화면 모드"를 고릅니다.
 - **Secure Boot 는 꺼야 합니다.**
+- 보안 지원이 끝난 구성이라 디스크를 꺼내는 데만 씁니다. 인터넷 검색용으로 쓰지 마세요.
 - 가상 디스크로 시험하며, 실제 시놀로지 디스크에서는 확인 필요입니다. 안 열리면 "자세한 기록 보기"의 `커널 기록` 줄에 원인이 남습니다.
 
 ## 알려진 한계

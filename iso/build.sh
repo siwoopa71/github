@@ -14,8 +14,9 @@ OUT="${1:-$HERE/synology-explorer.iso}"
 WORK="${WORK:-/var/tmp/nasx-build}"
 ROOT="$WORK/rootfs"
 ISO="$WORK/iso"
-SUITE=bookworm
-MIRROR="${MIRROR:-http://deb.debian.org/debian}"
+# 바탕은 커널 5.3 과 같은 세대인 Debian 10 이다. 최신 Debian 의 systemd 는 이 커널에서 부팅 중에 죽는다.
+SUITE=buster
+MIRROR="${MIRROR:-http://archive.debian.org/debian}"
 VOLID=SYNOEXPLORER
 
 log() { echo -e "\n\033[1;34m==> $*\033[0m"; }
@@ -30,7 +31,7 @@ trap cleanup EXIT
 if [ ! -f "$WORK/.bootstrap-done" ]; then
   log "기본 시스템 내려받는 중 (처음에는 몇 분 걸립니다)"
   rm -rf "$ROOT"; mkdir -p "$ROOT"
-  debootstrap --variant=minbase --arch=amd64 --components=main,non-free-firmware \
+  debootstrap --variant=minbase --arch=amd64 --components=main,non-free \
     --include=ca-certificates "$SUITE" "$ROOT" "$MIRROR"
   touch "$WORK/.bootstrap-done"
 fi
@@ -41,10 +42,12 @@ cp /etc/resolv.conf "$ROOT/etc/resolv.conf" 2>/dev/null || true
 cp /etc/resolv.conf "$ROOT/tmp/resolv.host" 2>/dev/null || true   # systemd-resolved 를 깔면 원래 파일이 바뀌므로 따로 보관
 
 cat > "$ROOT/etc/apt/sources.list" <<EOF
-deb $MIRROR $SUITE main non-free-firmware
-deb $MIRROR $SUITE-updates main non-free-firmware
-deb http://deb.debian.org/debian-security $SUITE-security main non-free-firmware
+deb $MIRROR $SUITE main non-free
+deb $MIRROR $SUITE-updates main non-free
+deb http://archive.debian.org/debian-security $SUITE/updates main non-free
 EOF
+# 보관 저장소는 목록의 유효 기간이 지나 있다
+echo 'Acquire::Check-Valid-Until "false";' > "$ROOT/etc/apt/apt.conf.d/90archive"
 echo "synology-explorer" > "$ROOT/etc/hostname"
 printf '127.0.0.1 localhost\n127.0.1.1 synology-explorer\n' > "$ROOT/etc/hosts"
 # 부팅 때 디스크를 건드리지 않도록 fstab 은 비워 둔다
@@ -89,9 +92,9 @@ set -e
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 apt-get update
 APT="apt-get install -y --no-install-recommends"
-$APT live-boot systemd-sysv udev initramfs-tools dbus dbus-bin dbus-x11 kmod procps iproute2 iputils-ping \
-  systemd-resolved util-linux mount ca-certificates kbd keyboard-configuration xkb-data \
-  mdadm lvm2 btrfs-progs e2fsprogs xfsprogs ntfs-3g exfatprogs dosfstools cifs-utils smbclient smartmontools \
+$APT live-boot systemd-sysv udev initramfs-tools dbus dbus-x11 kmod procps iproute2 iputils-ping \
+  util-linux mount ca-certificates kbd keyboard-configuration xkb-data \
+  mdadm lvm2 btrfs-progs e2fsprogs xfsprogs ntfs-3g exfat-fuse exfat-utils dosfstools cifs-utils smbclient smartmontools \
   python3 \
   xserver-xorg-core xserver-xorg-legacy xserver-xorg-input-libinput xserver-xorg-video-all \
   xinit openbox x11-xserver-utils x11-xkb-utils \
