@@ -5,6 +5,7 @@
 확인: 커널·mdadm·btrfs 모듈 버전, 화면, RAID+LVM·시놀로지식·exFAT 디스크 연결, USB 외장 디스크로 복사,
       원본 디스크 파일이 한 비트도 바뀌지 않음, 표준 btrfs 모듈은 시놀로지식 디스크를 거부함
 """
+import base64
 import hashlib
 import json
 import os
@@ -20,7 +21,7 @@ iso, kernel, initrd, disks, syno, exfat, usb = sys.argv[1:8]
 originals = [os.path.join(disks, "disk%d.img" % i) for i in (1, 2, 3)] + [syno, exfat]
 args = ["-m", "3072", "-display", "none", "-vga", "std", "-serial", "stdio",
         "-monitor", "unix:qemu-mon.sock,server,nowait", "-no-reboot", "-cdrom", iso, "-kernel", kernel, "-initrd", initrd,
-        "-append", "boot=live components noswap systemd.gpt_auto=0 raid=noautodetect nasx.debug console=ttyS0 loglevel=1"]
+        "-append", "boot=live components noswap systemd.gpt_auto=0 raid=noautodetect nasx.debug console=ttyS0 loglevel=1 systemd.mask=serial-getty@ttyS0.service"]
 if os.path.exists("/dev/kvm"):
     args += ["-enable-kvm", "-cpu", "host"]
 for img in originals:           # 순서대로 /dev/vda ~ /dev/vde
@@ -130,7 +131,11 @@ if vm.expect_exact(["synology-explorer:~# ", "Kernel panic"]) != 0:
     sys.exit("부팅 실패: 커널이 멈췄습니다 (boot_test.log 확인)")
 vm.sendline("export TERM=dumb; stty -echo; bind 'set enable-bracketed-paste off'; PS1='NASX''TEST# '")
 vm.expect_exact(PROMPT)
-sh("cat > /tmp/probe.py <<'EOF'\n%s\nEOF" % PROBE)
+# 긴 글을 한 번에 보내면 시험용 콘솔에서 글자가 빠질 수 있어, 잘게 나눠 보낸다
+code = base64.b64encode(PROBE.encode()).decode()
+for i in range(0, len(code), 200):
+    sh("echo %s >> /tmp/probe.b64" % code[i:i + 200])
+sh("base64 -d /tmp/probe.b64 > /tmp/probe.py")
 out = sh("python3 /tmp/probe.py")
 result = json.loads(out[out.index("<<<") + 3:out.rindex(">>>")].replace("\r", "").replace("\n", ""))
 state, copy = result["state"], result["copy"]
