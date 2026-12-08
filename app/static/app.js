@@ -186,7 +186,8 @@ function renderHome(app) {
 
   const notes = (S.scan.notes || []);
   const inactive = notes.filter((n) => n.kind === "inactive_md");
-  const others = notes.filter((n) => n.kind !== "inactive_md");
+  const lvmFail = notes.filter((n) => n.kind === "lvm_fail");
+  const others = notes.filter((n) => n.kind !== "inactive_md" && n.kind !== "lvm_fail");
   if (!scanning && inactive.length) {
     app.append(h("div", { class: "card", style: "margin-bottom:32px;max-width:720px" },
       h("div", { class: "row-top" }, h("h3", {}, "시작하지 못한 디스크 묶음이 있어요"), h("span", { class: "chip chip-warn" }, "확인 필요")),
@@ -195,6 +196,19 @@ function renderHome(app) {
         h("li", {}, "시놀로지에서 빼낸 디스크를 빠짐없이 모두 꽂았는지 확인하고 '디스크 다시 찾기'를 눌러 보세요."),
         h("li", {}, "그래도 안 되면 아래 '강제로 열기'를 쓸 수 있어요.")),
       h("div", { class: "actions" }, h("button", { class: "btn", onclick: forceDialog }, "강제로 열기 (고급)"))));
+  }
+  if (!scanning && lvmFail.length) {
+    // 디스크는 찾았는데 그 안의 저장 공간(볼륨)을 열지 못한 경우: 디스크가 없다는 안내와 구분해서 보여 준다
+    app.append(h("div", { class: "card", style: "margin-bottom:32px;max-width:720px" },
+      h("div", { class: "row-top" }, h("h3", {}, "디스크는 찾았지만 저장 공간을 열지 못했어요"), h("span", { class: "chip chip-warn" }, "확인 필요")),
+      lvmFail.map((n) => h("p", { class: "meta" }, n.text)),
+      h("ol", { class: "meta", style: "margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px" },
+        h("li", {}, "'디스크 다시 찾기'를 한 번 더 눌러 보세요."),
+        h("li", {}, "SSD 캐시를 쓰던 NAS라면 캐시용 SSD도 함께 꽂아 주세요."),
+        h("li", {}, "그래도 안 되면 '자세한 기록 보기'의 'LVM'과 '직접 열기' 줄을 사진으로 남겨 두세요. 원인을 찾는 데 필요해요.")),
+      h("div", { class: "actions" },
+        h("button", { class: "btn btn-primary", onclick: () => rescan() }, "다시 찾기"),
+        S.scan.log && S.scan.log.length ? h("button", { class: "btn", onclick: showLog }, "자세한 기록 보기") : null)));
   }
   if (!scanning && others.length) {
     app.append(h("div", { class: "card", style: "margin-bottom:32px;max-width:720px" },

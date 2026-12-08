@@ -78,6 +78,24 @@ def run(cmd, timeout=120, env=None, input_text=None):
         return 127, "%s 명령이 없습니다" % cmd[0]
     except subprocess.TimeoutExpired:
         return 124, "시간이 너무 오래 걸려 멈췄습니다"
+    except OSError as e:
+        return 126, "%s 명령을 실행하지 못했습니다: %s" % (cmd[0], e)
+
+
+def run_split(cmd, timeout=120, env=None, input_text=None):
+    """(코드, 표준 출력, 오류 출력). 표나 JSON 을 읽는 명령은 경고 줄이 섞이면 안 되어 둘을 나눈다."""
+    try:
+        extra = {"creationflags": 0x08000000} if IS_WIN else {}
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=timeout, env=env, input=input_text,
+                           universal_newlines=True, errors="replace", **extra)
+        return p.returncode, p.stdout or "", (p.stderr or "").strip()
+    except FileNotFoundError:
+        return 127, "", "%s 명령이 없습니다" % cmd[0]
+    except subprocess.TimeoutExpired:
+        return 124, "", "시간이 너무 오래 걸려 멈췄습니다"
+    except OSError as e:
+        return 126, "", "%s 명령을 실행하지 못했습니다: %s" % (cmd[0], e)
 
 
 def safe_id(text):
@@ -279,16 +297,40 @@ def prepare_config():
     os.makedirs("/etc/mdadm", exist_ok=True)
     with open("/etc/mdadm/mdadm.conf", "w") as f:
         f.write("HOMEHOST <ignore>\nDEVICE partitions\nAUTO +all\n")
-    write_lvm_config(metadata_read_only=True)
+    write_lvm_config(metadata_read_only=True, reject=[])
 
 
-def write_lvm_config(metadata_read_only):
-    os.makedirs("/etc/lvm", exist_ok=True)
-    with open("/etc/lvm/lvmlocal.conf", "w") as f:
-        # metadata_read_only: LVM 정보를 디스크에 쓰지 않는다
-        f.write("global {\n  metadata_read_only = %d\n  use_lvmetad = 0\n}\n"
-                "activation {\n  udev_sync = 0\n  udev_rules = 0\n  verify_udev_operations = 0\n}\n"
-                % int(metadata_read_only))
+LVM_STATE = {"mro": True, "reject": []}
+
+
+def write_lvm_config(metadata_read_only=None, reject=None):
+    """LVM 설정 파일을 쓴다(디스크가 아니라 부팅 USB 의 메모리 안 파일).
+    reject: LVM 이 열어 보지 않을 장치(디스크가 없는 카드리더 칸 등). 'No medium found' 잡음과 지연을 막는다."""
+    if metadata_read_only is not None:
+        LVM_STATE["mro"] = bool(metadata_read_only)
+    if reject is not None:
+        LVM_STATE["reject"] = sorted(set(reject))
+    text = ("global {\n  metadata_read_only = %d\n  use_lvmetad = 0\n}\n"
+            "activation {\n  udev_sync = 0\n  udev_rules = 0\n  verify_udev_operations = 0\n}\n"
+            % int(LVM_STATE["mro"]))
+    if LVM_STATE["reject"]:
+        items = ['"r|^%s$|"' % re.escape(p) for p in LVM_STATE["reject"]] + ['"a|.*|"']
+        text += "devices {\n  filter = [ %s ]\n}\n" % ", ".join(items)
+    try:
+        os.makedirs("/etc/lvm", exist_ok=True)
+        with open("/etc/lvm/lvmlocal.conf", "w") as f:
+            f.write(text)
+    except OSError as e:
+        scan_log("LVM 설정 파일을 쓰지 못했어요: %s" % e)
+
+
+def empty_slots(tree):
+    """디스크가 들어 있지 않은 칸(카드리더, 빈 광학 드라이브)의 장치 경로."""
+    out = []
+    for n in tree:
+        if n.get("type") in ("disk", "rom") and int(n.get("size") or 0) == 0:
+            out.append(n["path"])
+    return out
 
 
 def kernel_messages(dev):
@@ -399,6 +441,227 @@ def inactive_arrays():
     return out
 
 
+# ----------------------------------------------------------------------------
+# LVM 볼륨 열기 (SHR/Basic 볼륨은 LVM 위에 만들어진다)
+#
+# 왜 직접 여는 방법이 필요한가:
+#   시놀로지 디스크의 LVM 정보는 구형 형식(PV 머리글 확장 0)이다. 부팅 USB 의 LVM(2.03.02)은 볼륨을 열 때
+#   이 머리글을 새 형식으로 '고쳐 쓰려' 한다. 그런데 디스크 묶음(md)은 읽기 전용이라 쓰기가 막혀
+#   "Failed to write mda header / Failed to update old PV extension headers" 로 모든 볼륨이 안 열린다.
+#   원본에 쓰지 않으려면 이 쓰기를 허용할 수 없으므로, LVM 이 '읽기'로 알려 주는 정보(pvs/vgs/lvs)만으로
+#   읽기 전용 장치 매핑(dmsetup)을 직접 만든다. 이 방법은 디스크에 아무것도 쓰지 않는다.
+# ----------------------------------------------------------------------------
+LVM_PARTIAL = {}   # dm 이름 -> 일부 구간을 읽을 수 없다는 안내 문구
+
+
+def lvm_env():
+    return dict(os.environ, LVM_SUPPRESS_FD_WARNINGS="1", LC_ALL="C")
+
+
+def lvm_num(text):
+    try:
+        return int(float(str(text).strip() or 0))
+    except ValueError:
+        return 0
+
+
+def lvm_report(tool, fields, extra=()):
+    """pvs/vgs/lvs 조회. (코드, 줄 목록[dict], 오류 출력). 경고 줄이 섞이지 않게 표준 출력만 읽는다."""
+    cmd = [tool] + list(extra) + ["--noheadings", "--separator", "|", "--units", "s", "--nosuffix",
+                                  "-o", ",".join(fields)]
+    code, out, err = run_split(cmd, timeout=90, env=lvm_env())
+    rows = []
+    for line in out.splitlines():
+        parts = [p.strip() for p in line.strip().split("|")]
+        if len(parts) == len(fields):
+            rows.append(dict(zip(fields, parts)))
+    return code, rows, err
+
+
+def lvm_inventory():
+    """LVM 이 읽기로 알려 주는 정보 전부. 디스크에 쓰지 않는다."""
+    errs = []
+    c, pvs, e = lvm_report("pvs", ["pv_name", "pv_uuid", "vg_name", "vg_uuid", "pe_start", "pv_pe_count"])
+    errs.append(e if c else "")
+    c, vgs, e = lvm_report("vgs", ["vg_name", "vg_uuid", "vg_extent_size", "vg_missing_pv_count"])
+    errs.append(e if c else "")
+    c, lvs, e = lvm_report("lvs", ["vg_name", "vg_uuid", "lv_name", "lv_uuid", "lv_attr", "segtype", "seg_start",
+                                   "seg_size", "stripes", "stripe_size", "seg_pe_ranges"], extra=["--segments"])
+    errs.append(e if c else "")
+    return {"pvs": pvs, "vgs": vgs, "lvs": lvs, "errors": [x for x in errs if x]}
+
+
+def dm_name(vg, lv):
+    """LVM 과 같은 규칙의 장치 이름(이름 속 '-' 는 '--'). 이래야 LVM 도 같은 볼륨으로 인식한다."""
+    return "%s-%s" % (vg.replace("-", "--"), lv.replace("-", "--"))
+
+
+def lv_is_active(attr):
+    return len(attr) >= 5 and attr[4] == "a"
+
+
+def plan_dm_tables(inv):
+    """조회 결과로 장치 매핑 표를 계산한다(순수 계산: 장치를 건드리지 않는다).
+
+    반환: {"lvs": [{vg, lv, name, uuid, table[줄], missing, active, sectors}], "skipped": [{vg, lv, reason}]}
+    - 선형(linear)/줄무늬(striped)만 지원. 캐시·씬·스냅숏·미러 등은 건너뛰고 사유를 남긴다.
+    - 빠진 디스크(PV)에 걸친 구간은 error 대상으로 둔다(읽으면 오류가 날 뿐 나머지는 읽힌다).
+    """
+    pv_start, pv_count = {}, {}
+    for p in inv["pvs"]:
+        if not p["pv_name"].startswith("/"):
+            continue   # 빠진 디스크는 pvs 에도 '[unknown]' 으로 나온다. 장치 경로가 아니면 디스크로 보지 않는다
+        pv_start[p["pv_name"]] = lvm_num(p["pe_start"])
+        pv_count[p["pv_name"]] = lvm_num(p["pv_pe_count"])
+    extent = {v["vg_uuid"]: lvm_num(v["vg_extent_size"]) for v in inv["vgs"]}
+    groups = {}
+    for r in inv["lvs"]:
+        groups.setdefault((r["vg_uuid"], r["vg_name"], r["lv_name"], r["lv_uuid"]), []).append(r)
+    out = {"lvs": [], "skipped": []}
+    for (vg_uuid, vg, lv, lv_uuid), segs in sorted(groups.items(), key=lambda kv: (kv[0][1], kv[0][2])):
+        segs.sort(key=lambda r: lvm_num(r["seg_start"]))
+        ext = extent.get(vg_uuid, 0)
+        lines, missing, reason, pos = [], False, "", 0
+        for r in segs:
+            kind = r["segtype"]
+            start, length = lvm_num(r["seg_start"]), lvm_num(r["seg_size"])
+            ranges = re.findall(r"(\S+):(\d+)-(\d+)", r["seg_pe_ranges"])
+            nstripe = max(lvm_num(r["stripes"]), 1)
+            if kind not in ("linear", "striped"):
+                reason = "이 저장 공간은 '%s' 방식(SSD 캐시, 씬, 스냅숏 등)이라 직접 열 수 없어요." % kind
+                break
+            if not ext or length <= 0 or len(ranges) != nstripe or start != pos:
+                reason = "저장 공간 구성 정보가 이상해서 직접 열 수 없어요."
+                break
+            devs = []
+            for name, first, last in ranges:
+                # 구간 번호가 그 디스크의 구간 수를 넘으면 이상한 정보로 보고 읽지 않는다(엉뚱한 곳을 읽지 않도록)
+                if name in pv_start and (not pv_count.get(name) or int(last) < pv_count[name]):
+                    devs.append((name, pv_start[name] + int(first) * ext))
+                else:
+                    devs.append(None)      # 빠졌거나 이상한 디스크
+            if any(d is None for d in devs):
+                missing = True
+                lines.append("%d %d error" % (start, length))
+            elif nstripe == 1:
+                lines.append("%d %d linear %s %d" % (start, length, devs[0][0], devs[0][1]))
+            else:
+                chunk = lvm_num(r["stripe_size"])
+                if chunk <= 0:
+                    reason = "줄무늬 크기를 알 수 없어서 직접 열 수 없어요."
+                    break
+                lines.append("%d %d striped %d %d %s" % (start, length, nstripe, chunk,
+                                                         " ".join("%s %d" % d for d in devs)))
+            pos = start + length
+        if reason:
+            out["skipped"].append({"vg": vg, "lv": lv, "reason": reason})
+            continue
+        out["lvs"].append({"vg": vg, "lv": lv, "name": dm_name(vg, lv), "missing": missing, "table": lines,
+                           "uuid": "LVM-%s%s" % (vg_uuid.replace("-", ""), lv_uuid.replace("-", "")),
+                           "active": lv_is_active(segs[0]["lv_attr"]), "sectors": pos})
+    return out
+
+
+def dm_existing():
+    """이미 있는 장치 매핑: {이름: uuid}."""
+    code, out, _ = run_split(["dmsetup", "info", "-c", "--noheadings", "--separator", "|", "-o", "name,uuid"], timeout=30)
+    res = {}
+    if code == 0:
+        for line in out.splitlines():
+            parts = line.strip().split("|")
+            if parts and parts[0]:
+                res[parts[0]] = parts[1] if len(parts) > 1 else ""
+    return res
+
+
+def dm_error_text(text):
+    t = text or ""
+    if "control" in t or "No such device" in t or "not available" in t or "driver" in t.lower():
+        return "커널의 장치 매핑 기능(dm)을 쓸 수 없어요."
+    if "Device or resource busy" in t or "already" in t:
+        return "같은 이름의 장치가 이미 쓰이고 있어요."
+    return (t[-200:] or "알 수 없는 오류")
+
+
+def dm_direct_open(plan):
+    """아직 열리지 않은 볼륨을 읽기 전용 장치 매핑으로 연다. (열린 이름 목록, [(볼륨, 사유)])"""
+    opened, failed = [], []
+    todo = [x for x in plan["lvs"] if not x["active"]]
+    if not todo:
+        return opened, failed
+    run(["modprobe", "dm_mod"], timeout=30)
+    existing = dm_existing()
+    for x in todo:
+        if existing.get(x["name"]) == x["uuid"]:
+            opened.append(x["name"])   # 이미 열려 있음
+            continue
+        name = x["name"]
+        if name in existing:           # 같은 이름의 다른 볼륨(다른 NAS 의 같은 VG 이름 등)
+            name = "%s-%s" % (name, x["uuid"][-6:].lower())
+        code, out, err = run_split(["dmsetup", "create", name, "--readonly", "--uuid", x["uuid"],
+                                    "--noudevsync", "--noudevrules"],
+                                   timeout=60, input_text="\n".join(x["table"]) + "\n")
+        if code != 0:
+            scan_log("dmsetup create %s 실패: %s" % (name, (err or out)[-300:]))
+            failed.append(("%s/%s" % (x["vg"], x["lv"]), dm_error_text(err or out)))
+            continue
+        existing[name] = x["uuid"]
+        x["name"] = name
+        opened.append(name)
+        scan_log("직접 열기: %s (%d구간, %.1fGB%s)" % (name, len(x["table"]), x["sectors"] * 512 / 1024.0 ** 3,
+                                                  ", 일부 구간 없음" if x["missing"] else ""))
+    run(["dmsetup", "mknodes"], timeout=30)
+    return opened, failed
+
+
+def open_lvm(force_direct=False):
+    """LVM 볼륨을 읽기 전용으로 연다. 열지 못한 볼륨의 알림 목록을 돌려준다."""
+    LVM_PARTIAL.clear()
+    run(["modprobe", "dm_mod"], timeout=30)
+    run(["vgscan", "--mknodes"], timeout=60, env=lvm_env())
+    if force_direct:
+        scan_log("(시험) LVM 의 활성화를 건너뛰고 장치 매핑을 직접 만듭니다")
+    else:
+        code, out = run(["vgchange", "-ay", "--activationmode", "degraded"], timeout=120, env=lvm_env())
+        if code != 0 and "metadata_read_only" in out:
+            # 부팅 USB 의 LVM(2.03.02)은 이 설정이 있으면 볼륨을 열지도 못한다. 설정만 빼고 연다.
+            # 원본은 장치 수준(blockdev --setro)과 RAID(--readonly)에서 이미 쓰기가 막혀 있다.
+            write_lvm_config(metadata_read_only=False)
+            code, out = run(["vgchange", "-ay", "--activationmode", "degraded"], timeout=120, env=lvm_env())
+        scan_log("vgchange: %s" % out[-500:])
+        if code != 0:
+            # 일부 구성원이 없는 경우: 읽을 수 있는 부분만 열어 본다(읽기 전용)
+            code, out = run(["vgchange", "-ay", "--partial"], timeout=120, env=lvm_env())
+            scan_log("vgchange(부분): %s" % out[-500:])
+    run(["udevadm", "settle", "--timeout=20"])
+
+    # LVM 이 열지 못한 볼륨은 조회 결과만으로 직접 연다(원본에 쓰지 않는 방법)
+    inv = lvm_inventory()
+    for e in inv["errors"]:
+        scan_log("LVM 조회 경고: %s" % e[-300:])
+    scan_log("LVM: 구성원 %d개, 묶음(VG) %d개, 볼륨 구간 %d개" % (len(inv["pvs"]), len(inv["vgs"]), len(inv["lvs"])))
+    plan = plan_dm_tables(inv)
+    notes = []
+    for x in plan["lvs"]:
+        if x["missing"]:
+            LVM_PARTIAL[x["name"]] = "일부 디스크가 없어서 이 볼륨의 일부 구간은 읽을 수 없어요. 읽을 수 있는 파일만 복사돼요."
+    if any(not x["active"] for x in plan["lvs"]):
+        scan_log("LVM 이 열지 못한 볼륨을 직접 엽니다: %s" % ", ".join(
+            "%s/%s" % (x["vg"], x["lv"]) for x in plan["lvs"] if not x["active"]))
+        _, failed = dm_direct_open(plan)
+        for lv, why in failed:
+            notes.append({"kind": "lvm_fail", "dev": lv, "text": "저장 공간 %s을(를) 열지 못했어요. %s" % (lv, why)})
+    for s in plan["skipped"]:
+        notes.append({"kind": "lvm_fail", "dev": "%s/%s" % (s["vg"], s["lv"]),
+                      "text": "저장 공간 %s/%s: %s" % (s["vg"], s["lv"], s["reason"])})
+    if not inv["lvs"] and inv["pvs"]:
+        notes.append({"kind": "lvm_fail", "dev": "", "text": "LVM 저장 공간 정보를 읽지 못했어요. 디스크 묶음이 열리지 않았거나 정보가 손상됐을 수 있어요."})
+    miss = [v["vg_name"] for v in inv["vgs"] if lvm_num(v["vg_missing_pv_count"]) > 0]
+    if miss:
+        scan_log("빠진 디스크가 있는 묶음(VG): %s" % ", ".join(miss))
+    return notes
+
+
 def do_scan(force=False):
     """디스크를 찾고 RAID/LVM 을 읽기 전용으로 조립한 뒤 연결한다."""
     with LOCK:
@@ -474,23 +737,25 @@ def scan_inner(force=False):
 
     # LVM 활성화 (SHR 은 LVM 위에 만들어진다)
     set_step("lvm", "run")
-    if any(n.get("fstype") == "LVM2_member" for n, _ in walk_tree(lsblk_tree())):
-        run(["vgscan", "--mknodes"], timeout=60)
-        code, out = run(["vgchange", "-ay", "--activationmode", "degraded"], timeout=120)
-        if code != 0 and "metadata_read_only" in out:
-            # 부팅 USB 의 LVM(2.03.02)은 이 설정이 있으면 볼륨을 열지도 못한다. 설정만 빼고 연다.
-            # 원본은 장치 수준(blockdev --setro)과 RAID(--readonly)에서 이미 쓰기가 막혀 있다.
-            write_lvm_config(metadata_read_only=False)
-            code, out = run(["vgchange", "-ay", "--activationmode", "degraded"], timeout=120)
-        scan_log("vgchange: %s" % out[-500:])
-        if code != 0:
-            # 일부 구성원이 없는 경우: 읽을 수 있는 부분만 열어 본다(읽기 전용)
-            code, out = run(["vgchange", "-ay", "--partial"], timeout=120)
-            scan_log("vgchange(부분): %s" % out[-500:])
-        run(["udevadm", "settle", "--timeout=20"])
-        for p in glob_dm():
+    lvm_tree = lsblk_tree()
+    # 디스크가 없는 칸(카드리더 등)은 LVM 이 열어 보지 않게 한다
+    write_lvm_config(reject=empty_slots(lvm_tree))
+    if any(n.get("fstype") == "LVM2_member" for n, _ in walk_tree(lvm_tree)):
+        try:
+            lvm_notes = open_lvm(os.environ.get("NASX_LVM_DIRECT") == "1")
+        except Exception as e:   # 여기서 실패해도 연결 단계는 계속한다(열린 볼륨이라도 보여 주기 위해)
+            scan_log("LVM 오류: %s\n%s" % (e, traceback.format_exc()))
+            lvm_notes = [{"kind": "lvm_fail", "dev": "", "text": "저장 공간(LVM)을 여는 중 오류가 났어요: %s" % e}]
+        for p in glob_dm() + glob_mapper():
             run(["blockdev", "--setro", p])
-        set_step("lvm", "ok", "볼륨 열림")
+        with LOCK:
+            SCAN["notes"] = SCAN.get("notes", []) + lvm_notes
+        for d in lvm_notes:
+            scan_log(d["text"])
+        if lvm_notes:
+            set_step("lvm", "fail", "열지 못한 저장 공간 %d개" % len(lvm_notes))
+        else:
+            set_step("lvm", "ok", "볼륨 열림")
     else:
         set_step("lvm", "ok", "해당 없음")
 
@@ -517,7 +782,9 @@ def register_source(n, anc, origin, counters):
     """디스크(파티션/볼륨) 하나를 읽기 전용으로 연결하고 목록에 올린다."""
     sid = safe_id(os.path.relpath(n["path"], "/dev"))
     with LOCK:
-        if sid in SOURCES:
+        # 이미 연결된 것은 그대로 쓴다. 단, 지난번에 연결하지 못한 것은 '다시 찾기'에서 다시 시도한다
+        # (그 사이 디스크를 더 꽂았거나 장치가 새로 열렸을 수 있다)
+        if sid in SOURCES and SOURCES[sid].get("role") != "broken":
             return SOURCES[sid]
     top = anc[0] if anc else n
     model = (top.get("model") or "").strip()
@@ -547,6 +814,10 @@ def register_source(n, anc, origin, counters):
     for r in raid:
         if r.get("degraded"):
             warnings.append("디스크 묶음(%s)이 일부 디스크 없이 열렸습니다. 읽기는 가능하지만 자료를 빨리 옮겨 두세요." % r["dev"])
+    for a in list(anc) + [n]:
+        partial = LVM_PARTIAL.get(os.path.basename(a.get("path") or ""))
+        if partial:
+            warnings.append(partial)
     enc = []
     hint = ""
     if origin == "raid":
@@ -593,6 +864,19 @@ def glob_dm():
         for n in os.listdir("/dev"):
             if re.match(r"dm-\d+$", n):
                 out.append("/dev/" + n)
+    except OSError:
+        pass
+    return out
+
+
+def glob_mapper():
+    """/dev/mapper 의 장치 이름표(udev 없이 직접 만든 것 포함). control 은 장치가 아니다."""
+    out = []
+    try:
+        for n in os.listdir("/dev/mapper"):
+            p = os.path.join("/dev/mapper", n)
+            if n != "control" and stat.S_ISBLK(os.stat(p).st_mode):
+                out.append(p)
     except OSError:
         pass
     return out
@@ -1808,17 +2092,58 @@ def judge_smart(j):
     return d
 
 
-def smart_read(path):
-    for extra in ([], ["-d", "sat"], ["-d", "sat,12"]):
-        code, out = run(["smartctl", "-j", "-a"] + extra + [path], timeout=40)
+def parse_json_loose(text):
+    """앞뒤에 경고 문구가 섞여 있어도 그 안의 JSON 한 덩어리를 읽는다."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    a, b = text.find("{"), text.rfind("}")
+    if 0 <= a < b:
         try:
-            j = json.loads(out)
+            return json.loads(text[a:b + 1])
         except ValueError:
+            return None
+    return None
+
+
+SMART_TRIALS = ([], ["-d", "sat"], ["-d", "sat,12"], ["-d", "sat,16"], ["-d", "scsi"], ["-d", "usbsunplus"])
+
+
+def smart_read(path):
+    """건강 정보를 읽는다. (JSON 또는 None, 읽지 못한 까닭)
+    오류 출력과 표준 출력을 나눠서 읽고, 방식을 바꿔 가며 시도한다(내장 SATA, USB 변환기 등)."""
+    why = ""
+    for extra in SMART_TRIALS:
+        code, out, err = run_split(["smartctl", "-j", "-a"] + extra + [path], timeout=40)
+        if code == 127:
+            return None, "건강 검사 프로그램(smartctl)이 없어요."
+        j = parse_json_loose(out)
+        if j is None:
+            why = why or (err or out or "")[-160:]
             continue
         sup = (j.get("smart_support") or {}).get("available")
         if sup or j.get("ata_smart_attributes") or j.get("nvme_smart_health_information_log"):
-            return j
-    return None
+            return j, ""
+        msgs = " ".join(m.get("string", "") for m in (j.get("smartctl") or {}).get("messages", []) if isinstance(m, dict))
+        why = why or msgs[-160:]
+    return None, why
+
+
+def smart_unavailable_reason(path, model, why):
+    """읽지 못한 까닭을 알기 쉬운 말로. 기록에는 원문을 남긴다."""
+    low = (why or "").lower()
+    if path.startswith("/dev/vd") or re.search(r"qemu|vbox|vmware|virtual|msft", model or "", re.I):
+        return "가상 디스크라서 건강 정보가 없어요."
+    if "smartctl" in low and "없" in low:
+        return "건강 검사 프로그램이 없어서 확인하지 못했어요."
+    if "permission" in low or "not permitted" in low or "denied" in low:
+        return "권한이 없어 건강 정보를 읽지 못했어요."
+    if "i/o error" in low or "input/output" in low:
+        return "디스크가 응답하지 않아 건강 정보를 읽지 못했어요. 디스크 상태를 의심해 볼 만해요."
+    if "unsupported" in low or "unknown usb" in low or "unable to detect" in low or not low:
+        return "이 장치는 건강 정보를 알려 주지 않아요. USB 케이스나 RAID 카드를 거치면 읽지 못하는 경우가 있어요."
+    return "건강 정보를 읽지 못했어요. '자세한 기록 보기'에서 원인을 볼 수 있어요."
 
 
 def do_health():
@@ -1853,15 +2178,20 @@ def do_health():
                 item = {"path": disk["path"], "model": (disk.get("model") or "").strip(),
                         "size": int(disk.get("size") or 0), "serial": (disk.get("serial") or "").strip(),
                         "nas": True, "supported": False, "level": "unknown", "reasons": []}
-                j = smart_read(disk["path"])
+                try:
+                    j, why = smart_read(disk["path"])
+                except Exception as e:   # 한 디스크의 검사 오류가 다른 디스크의 검사를 막지 않게 한다
+                    j, why = None, "검사 중 오류: %s" % e
                 if j:
-                    item.update(judge_smart(j))
-                    item["supported"] = True
-                    item["model"] = j.get("model_name") or item["model"]
-                else:
-                    virtual = disk["path"].startswith("/dev/vd") or re.search(r"qemu|vbox|vmware|virtual|msft", item["model"], re.I)
-                    item["reasons"] = (["가상 디스크라서 건강 정보가 없어요."] if virtual else
-                                       ["이 장치는 건강 정보를 알려 주지 않아요. USB 케이스나 RAID 카드를 거치면 읽지 못하는 경우가 있어요."])
+                    try:
+                        item.update(judge_smart(j))
+                        item["supported"] = True
+                        item["model"] = j.get("model_name") or item["model"]
+                    except Exception as e:
+                        j, why = None, "결과를 해석하지 못했어요: %s" % e
+                if not j:
+                    scan_log("건강 정보를 읽지 못함 %s: %s" % (disk["path"], why or "(원인 기록 없음)"))
+                    item["reasons"] = [smart_unavailable_reason(disk["path"], item["model"], why)]
                 disks.append(item)
     except Exception as e:
         scan_log("건강 검사 오류: %s" % e)

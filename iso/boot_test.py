@@ -143,10 +143,14 @@ log = "\n".join(state["scan"].get("log", []))
 print(log)
 mounted = [s for s in state["sources"] if s["kind"] == "nas" and s.get("online")]
 
+# 시험 디스크는 시놀로지처럼 구형 PV 머리글이다. 구형 LVM 이 머리글을 고쳐 쓰려다 실패하는 상황이 재현됐는지 기록에 남긴다
+print("INFO 구형 PV 머리글 쓰기 실패 재현:", "Failed to update old PV extension headers" in log or "Failed to write mda header" in log)
+print("INFO 장치 매핑 직접 열기 사용:", "직접 열기:" in log)
 check("5.3.0-18-generic" in log, "Ubuntu 19.10 커널(5.3.0-18)로 부팅")
 check("v3.4" in log, "mdadm 3.4 를 사용")
 check("/updates/btrfs.ko" in log, "시놀로지용 btrfs 모듈을 사용")
 check(any(s.get("origin") == "raid" and s["fs"] == "btrfs" for s in mounted), "RAID+LVM 위의 btrfs 볼륨이 열림")
+check(not any(n.get("kind") == "lvm_fail" for n in state["scan"].get("notes", [])), "열지 못한 저장 공간 알림이 없음")
 check(any(s["device"] == "/dev/vdd" for s in mounted), "시놀로지식 btrfs 디스크가 열림")
 check(any(s["device"] == "/dev/vde" for s in mounted), "exFAT 디스크가 열림")
 check(copy.get("state") == "done" and not copy.get("errors"), "USB 외장 디스크(NTFS)로 복사하고 내용 확인: %s" % copy)

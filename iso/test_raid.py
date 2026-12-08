@@ -82,12 +82,15 @@ def teardown(server, loops):
     for m in sh("findmnt -rn -o TARGET | grep '^/mnt/nas' | sort -r")[1].splitlines():
         sh("umount -l '%s'" % m)
     sh("vgchange -an vg1000")
+    sh("dmsetup remove -f vg1000-lv")      # 직접 열기로 만든 장치가 남아 있으면 묶음을 멈출 수 없다
     sh("mdadm --stop --scan")
     for l in loops:
         sh("losetup -d %s" % l)
 
 
-def run_case(title, use, degraded):
+def run_case(title, use, degraded, direct=False):
+    """direct=True: LVM 의 활성화를 건너뛰고 장치 매핑을 직접 만드는 경로만 시험한다
+    (이 컴퓨터의 최신 LVM 은 구형 PV 머리글을 만나도 실패하지 않으므로, 부팅 USB 의 구형 LVM 이 겪는 경로를 따로 시험)."""
     print("\n=== %s ===" % title, flush=True)
     loops = [sh("losetup -f --show '%s'" % imgs[i], check=True)[1] for i in use]
     print("붙인 loop:", loops, flush=True)
@@ -95,6 +98,8 @@ def run_case(title, use, degraded):
     _, pre = sh("cat /proc/mdstat")
     check("active" not in pre, "시작 전에는 디스크 묶음이 자동으로 열려 있지 않음 (자동 조립 꺼짐)")
     env = dict(os.environ, NASX_ONLY_LOOP="1")
+    if direct:
+        env["NASX_LVM_DIRECT"] = "1"
     server = subprocess.Popen([sys.executable, SERVER, "--port", str(args.port)], env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
@@ -108,6 +113,8 @@ def run_case(title, use, degraded):
                 pass
             time.sleep(1)
         check(bool(st) and st["scan"]["state"] == "done", "디스크 찾기 끝남")
+        if direct:
+            check(any("직접 열기:" in l for l in st["scan"].get("log", [])), "장치 매핑을 직접 만들어 열었음")
         for step in st["scan"]["steps"]:
             print("  단계: %s [%s] %s" % (step["label"], step["state"], step.get("detail", "")))
         print("  기록:", " | ".join(st["scan"].get("log", []))[-600:], flush=True)
@@ -156,6 +163,8 @@ def run_case(title, use, degraded):
 # 시험에 쓰는 컴퓨터가 RAID 를 자동으로 열지 못하게 한 상태(부팅 ISO 와 같은 조건)에서 시작한다.
 run_case("디스크 3개 모두 있음", [0, 1, 2], degraded=False)
 run_case("디스크 1개가 빠짐 (RAID5 성능 저하)", [0, 1], degraded=True)
+run_case("구형 LVM 경로: 장치 매핑 직접 열기 (디스크 3개)", [0, 1, 2], degraded=False, direct=True)
+run_case("구형 LVM 경로: 장치 매핑 직접 열기 (디스크 1개 빠짐)", [0, 1], degraded=True, direct=True)
 
 after = [sha(i) for i in imgs]
 print("\n시험 후 디스크 파일 지문:", [a[:12] for a in after])

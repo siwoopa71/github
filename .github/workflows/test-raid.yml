@@ -25,8 +25,14 @@ jobs:
           sudo mkdir -p /etc/lvm
           printf 'activation {\n  udev_sync = 0\n  udev_rules = 0\n  verify_udev_operations = 0\n}\n' | sudo tee /etc/lvm/lvmlocal.conf
 
-      - name: 가상 시놀로지 디스크 만들기 (RAID5 + LVM + btrfs)
+      - name: 계산 시험 (LVM 매핑 계산, 건강 검사; 커널 기능 불필요)
+        run: python3 iso/test_lvm_plan.py
+
+      - name: 가상 시놀로지 디스크 만들기 (RAID5 + LVM + btrfs, 시놀로지식 구형 PV 머리글)
         run: sudo ./iso/make-test-disks.sh "$PWD/testdisks"
 
       - name: 디스크 열기 시험
         run: sudo python3 iso/test_raid.py --disks "$PWD/testdisks"
+
+      - name: 장치 매핑 직접 열기 시험 (여러 디스크/줄무늬/디스크 빠짐, 읽기 전용 디스크)
+        run: sudo python3 iso/test_dm_direct.py

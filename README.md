@@ -105,7 +105,10 @@ qemu-system-x86_64 -m 4096 -cdrom synology-explorer.iso -boot d \
 app/server.py                  서버(파이썬 표준 라이브러리만 사용)
 app/static/                    화면(index.html, style.css, app.js)
 iso/build.sh                   부팅용 ISO 만들기
-iso/make-test-disks.sh         시험용 가상 시놀로지 디스크 만들기
+iso/make-test-disks.sh         시험용 가상 시놀로지 디스크 만들기 (구형 PV 머리글)
+iso/make_old_pv.py             PV 머리글을 시놀로지식(구형)으로 되돌리는 시험용 도구
+iso/test_lvm_plan.py           LVM 열기 계산 시험(커널 기능 불필요)
+iso/test_dm_direct.py          장치 매핑 직접 열기 실제 커널 시험
 iso/overlay/                   ISO 안에 들어갈 설정 파일
 win/build-exe.bat              윈도우용 exe 만들기
 win/smoke_test.py              만든 exe를 실제로 돌려 복사까지 확인하는 시험
@@ -129,7 +132,7 @@ python3 app/server.py --dev /tmp/dev --port 8099
 1. 부팅 중 RAID·LVM 자동 조립 끔 (udev 규칙 제거, 초기 부팅 이미지의 자동 시작 끔, `AUTO -all`, `raid=noautodetect`).
 2. 스왑·자동 연결 금지 (`noswap`, `systemd.gpt_auto=0`, 비어 있는 fstab).
 3. 내장 디스크는 종류와 상관없이 **장치 수준에서 쓰기 금지**(`blockdev --setro`) 후 연결.
-4. RAID는 `--readonly`로 조립, LVM은 `metadata_read_only = 1`(부팅 USB의 구형 LVM은 이 설정으로는 볼륨을 열지 못해 빼고, 장치 쓰기 금지로 막음).
+4. RAID는 `--readonly`로 조립. LVM은 먼저 `vgchange`로 열어 보고(`metadata_read_only = 1`을 쓰되, 부팅 USB의 구형 LVM은 이 설정으로는 볼륨을 열지 못해 빼고 장치 쓰기 금지로 막음), **그래도 열리지 않은 볼륨은 LVM 조회 결과(`pvs`/`vgs`/`lvs`)로 읽기 전용 장치 매핑(`dmsetup create --readonly`)을 직접 만들어 엽니다.** 이 방법은 디스크에 아무것도 쓰지 않습니다. 아래 "LVM 볼륨이 안 열리던 문제" 참고.
 5. 파일 시스템은 읽기 전용으로 연결 (btrfs `ro,rescue=nologreplay`, ext4 `ro,noload`, xfs `ro,norecovery`, NTFS `ro`).
 6. 서버는 원본 경로에 쓰는 기능이 없고, 쓰기는 복사 대상 안에서만 가능.
 7. 화면 프로그램은 일반 계정(`kiosk`)으로 실행, 서버는 `127.0.0.1`에서만 열림. 다른 웹사이트에서 온 요청과 이상한 주소 요청은 차단.
@@ -152,6 +155,23 @@ python3 app/server.py --dev /tmp/dev --port 8099
 - **Secure Boot 는 꺼야 합니다.**
 - 보안 지원이 끝난 구성이라 디스크를 꺼내는 데만 씁니다. 인터넷 검색용으로 쓰지 마세요.
 - 가상 디스크로 시험하며, 실제 시놀로지 디스크에서는 확인 필요입니다. 안 열리면 "자세한 기록 보기"의 `커널 기록` 줄에 원인이 남습니다.
+
+## LVM 볼륨이 안 열리던 문제 ("Failed to update old PV extension headers")
+
+시놀로지 디스크의 LVM 정보는 구형 형식(PV 머리글 확장 버전 0)입니다. 부팅 USB의 LVM(2.03.02)은 볼륨을 열 때 이 머리글을 새 형식으로 **고쳐 쓰려** 하고, 디스크 묶음이 읽기 전용이면 쓰기가 막혀 `Failed to write mda header` → `Failed to update old PV extension headers in VG` 로 **볼륨이 전부 열리지 않았습니다**(시스템 영역만 열리고 자료 볼륨은 0개). 원본에 쓰기를 허용해서 풀지 않고, 다음과 같이 대응합니다.
+
+| 경우 | 대응 |
+|---|---|
+| LVM 이 구형 PV 머리글 때문에 못 엶 | 조회 결과만으로 읽기 전용 장치 매핑을 직접 만들어 엶 (쓰기 없음) |
+| 디스크가 빠져 일부 구간이 없음 | 그 구간만 `error` 로 두고 나머지는 읽음. 화면에 "일부 구간을 읽을 수 없어요" 표시. 줄무늬 볼륨이 빠진 디스크에 걸치면 전체가 오류 |
+| 다른 NAS 두 대의 VG 이름이 같음(`vg1000`) | uuid 로 구분하고, 장치 이름이 겹치면 꼬리표를 붙임 |
+| SSD 캐시·씬·스냅숏·미러 등 지원하지 않는 방식 | 건너뛰고 화면에 이유 표시 (LVM 자신이 열 수 있으면 그쪽이 먼저 열림) |
+| 정보가 이상해 구간이 디스크 끝을 넘음 | 엉뚱한 곳을 읽지 않도록 `error` 처리 |
+| 빈 카드리더 칸의 `No medium found` 잡음 | 크기 0인 장치는 LVM 이 열어 보지 않게 제외 |
+| 한 번 실패한 볼륨이 '다시 찾기'에서도 계속 실패로 남음 | 실패한 연결은 다시 찾을 때 다시 시도 |
+| 건강 검사가 전부 "확인 불가" | 오류 출력이 섞여 해석이 깨지던 것을 분리하고, 방식을 바꿔 가며 시도하며, 읽지 못한 까닭을 기록·표시 |
+
+**시험:** `iso/test_lvm_plan.py`(커널 기능 없이 돌아가는 계산 시험 34건), `iso/test_dm_direct.py`(실제 커널에서 LVM 이 연 내용과 비교, 읽기 전용 디스크, 디스크 빠짐), 시험용 디스크는 시놀로지처럼 구형 PV 머리글(`iso/make_old_pv.py`)로 만들어 부팅 시험에서 같은 오류 경로를 지납니다. **실제 시놀로지 디스크에서는 확인 필요**입니다. 안 열리면 "자세한 기록 보기"의 `LVM`, `직접 열기` 줄을 확인하세요.
 
 ## 알려진 한계
 

@@ -15,6 +15,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools dosfstools debian-archive-keyring curl unzip
+      - name: 계산 시험 (실패하면 ISO 를 만들지 않고 바로 멈춤)
+        run: python3 iso/test_lvm_plan.py
       - name: ISO 만들기
         run: sudo ./iso/build.sh "$PWD/synology-explorer.iso"
       - name: 부팅 시험 (가상 컴퓨터에서 시놀로지식 디스크 열기)

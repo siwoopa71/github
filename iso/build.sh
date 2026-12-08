@@ -94,7 +94,7 @@ apt-get update
 APT="apt-get install -y --no-install-recommends"
 $APT live-boot systemd-sysv udev initramfs-tools dbus dbus-x11 kmod procps iproute2 iputils-ping \
   util-linux mount ca-certificates kbd keyboard-configuration xkb-data \
-  mdadm lvm2 btrfs-progs e2fsprogs xfsprogs ntfs-3g exfat-fuse exfat-utils dosfstools cifs-utils smbclient smartmontools \
+  mdadm lvm2 dmsetup btrfs-progs e2fsprogs xfsprogs ntfs-3g exfat-fuse exfat-utils dosfstools cifs-utils smbclient smartmontools \
   python3 \
   xserver-xorg-core xserver-xorg-legacy xserver-xorg-input-libinput xserver-xorg-video-all \
   xinit openbox x11-xserver-utils x11-xkb-utils \

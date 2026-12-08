@@ -27,6 +27,11 @@ echo "시험용 문서" > "$OUT/.mnt/공유폴더/문서/시험.txt"
 head -c 3000000 /dev/urandom > "$OUT/.mnt/공유폴더/사진/IMG_0001.jpg"
 ( cd "$OUT/.mnt" && sha256sum "공유폴더/문서/시험.txt" "공유폴더/사진/IMG_0001.jpg" ) > "$OUT/expected.sha256"
 sync; umount "$OUT/.mnt"; rmdir "$OUT/.mnt"
+# 시놀로지 디스크처럼 '구형 PV 머리글'로 되돌린다. 최신 LVM 이 만든 PV 에는 확장 영역(버전 2)이 있지만
+# 시놀로지 디스크에는 없고, 부팅 USB 의 구형 LVM 은 이것을 고쳐 쓰려다 읽기 전용 묶음에서 실패한다(실제로 겪은 오류).
+# 시험 디스크가 이 조건을 갖춰야 같은 오류를 시험에서 만날 수 있다. OLD_PV=0 이면 새 형식 그대로 둔다.
+vgchange -an vg1000 >/dev/null
+if [ "${OLD_PV:-1}" = 1 ]; then python3 "$(dirname "$0")/make_old_pv.py" /dev/md100; fi
 echo "완료: $OUT/disk1.img disk2.img disk3.img"
 echo "가상 컴퓨터 예:  qemu-system-x86_64 -m 4096 -cdrom synology-explorer.iso -boot d \\"
 echo "  -drive file=$OUT/disk1.img,format=raw,if=virtio -drive file=$OUT/disk2.img,format=raw,if=virtio -drive file=$OUT/disk3.img,format=raw,if=virtio"
