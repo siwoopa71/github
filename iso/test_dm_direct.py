@@ -32,8 +32,18 @@ LVS = ("str", "multi", "lin")
 def sh(cmd, check=False):
     p = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if check and p.returncode:
+        diag()
         raise SystemExit("명령 실패: %s\n%s" % (cmd, p.stdout))
     return p.returncode, p.stdout.strip()
+
+
+def diag():
+    """시험 준비가 실패했을 때 원인을 가리기 위한 상태 출력."""
+    for c in ("losetup -a", "for d in /dev/loop[0-9]*; do echo $d ro=$(blockdev --getro $d); done", "cat /proc/mdstat",
+              "dmsetup ls", "cat /etc/lvm/lvmlocal.conf", "lvmconfig global/metadata_read_only devices/use_devicesfile",
+              "dmesg | tail -15"):
+        p = subprocess.run(c, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        print("$ %s\n%s" % (c, p.stdout.strip()), flush=True)
 
 
 def check(ok, msg):
