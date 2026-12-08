@@ -83,6 +83,9 @@ def attach(which, readonly):
     for i in which:
         flag = "-r " if readonly else ""
         out.append(sh("losetup %s-f --show '%s'" % (flag, imgs[i]), check=True)[1])
+        if not readonly:
+            # 앞선 시험(서버)이 같은 번호의 loop 장치에 건 '쓰기 금지' 표시가 다시 붙여도 남아 있을 수 있다
+            sh("blockdev --setrw %s" % out[-1], check=True)
     return out
 
 
