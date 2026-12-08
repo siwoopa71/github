@@ -59,6 +59,10 @@ def dev(lv):
     return "/dev/mapper/%s-%s" % (VG, lv)
 
 
+# 앞선 시험(서버)이 이 컴퓨터의 LVM 설정을 읽기 전용으로 바꿔 두었을 수 있다. 준비 단계는 쓰기를 허용하고,
+# 직접 열기 단계는 부팅 USB 의 서버와 같은 설정(읽기 전용)으로 시험한다.
+S.write_lvm_config(metadata_read_only=False, reject=[])
+
 tmp = tempfile.mkdtemp(prefix="dmdirect-")
 imgs = [os.path.join(tmp, n) for n in ("a.img", "b.img")]
 loops = []
@@ -112,6 +116,7 @@ try:
     check(multi_segments >= 2, "시험 볼륨 'multi' 가 두 구간 이상으로 나뉘어 있음 (%d구간)" % multi_segments)
     sh("vgchange -an %s" % VG, check=True)
     detach()
+    S.write_lvm_config(metadata_read_only=True)       # 여기부터는 서버와 같은 조건
 
     # ---- 읽기 전용 디스크 두 개: 정상
     print("\n=== 디스크 2개 모두 있음, 읽기 전용으로 붙임 ===", flush=True)
@@ -180,6 +185,7 @@ try:
                 check(True, "%s: 빠진 디스크 위 구간은 읽을 때 오류가 남" % lv)
     remove_ours()
 finally:
+    S.write_lvm_config(metadata_read_only=False)
     remove_ours()
     sh("vgchange -an %s" % VG)
     detach()
