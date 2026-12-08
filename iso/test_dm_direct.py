@@ -30,7 +30,11 @@ LVS = ("str", "multi", "lin")
 
 
 def sh(cmd, check=False):
-    p = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        p = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        print("시간 초과(3분): %s" % cmd, flush=True)
+        raise SystemExit("명령이 끝나지 않아 멈춤: %s" % cmd)
     if check and p.returncode:
         diag()
         raise SystemExit("명령 실패: %s\n%s" % (cmd, p.stdout))
@@ -98,7 +102,7 @@ def detach():
 
 def remove_ours():
     for lv in LVS:
-        sh("dmsetup remove -f %s-%s" % (VG, lv))
+        sh("dmsetup remove --noudevsync -f %s-%s" % (VG, lv))   # udev 규칙을 비운 환경이라 udev 신호를 기다리면 멈춘다
 
 
 try:

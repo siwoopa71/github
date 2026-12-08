@@ -82,7 +82,7 @@ def teardown(server, loops):
     for m in sh("findmnt -rn -o TARGET | grep '^/mnt/nas' | sort -r")[1].splitlines():
         sh("umount -l '%s'" % m)
     sh("vgchange -an vg1000")
-    sh("dmsetup remove -f vg1000-lv")      # 직접 열기로 만든 장치가 남아 있으면 묶음을 멈출 수 없다
+    sh("dmsetup remove --noudevsync -f vg1000-lv")      # 직접 열기로 만든 장치가 남아 있으면 묶음을 멈출 수 없다
     sh("mdadm --stop --scan")
     for l in loops:
         sh("losetup -d %s" % l)
